@@ -10,9 +10,12 @@ from math import radians, degrees
 if "bpy" in locals():
     import importlib
     importlib.reload(renderer)
+    if 'spherical' in locals():
+        importlib.reload(spherical)
 else:
     from . import renderer
 
+from . import spherical
 from .renderer import Renderer
 
 import bpy
@@ -39,7 +42,23 @@ def has_invalid_condition(self : 'Operator', context : 'Context'):
     if context.active_object != None and context.active_object.mode != 'OBJECT':
         self.report({'ERROR'}, "eeVR ERROR : Active object's mode is not object mode.")
         return True
+    if use_spherical(context):
+        if not bpy.data.is_saved:
+            self.report({'ERROR'}, "Save the blend file before rendering")
+            return True
+        error = spherical.validation_error(context.scene)
+        if error:
+            self.report({'ERROR'}, error)
+            return True
     return False
+
+
+def use_spherical(context):
+    return spherical.available(context.scene) and context.scene.eeVR.use_spherical
+
+
+def renderer_type(context):
+    return spherical.SphericalRenderer if use_spherical(context) else Renderer
 
 
 class RenderImage(Operator):
@@ -52,9 +71,9 @@ class RenderImage(Operator):
         print("eeVR: execute")
 
         if has_invalid_condition(self, context):
-            return {'FINISHED'}
+            return {'CANCELLED'}
 
-        renderer = Renderer(context, False)
+        renderer = renderer_type(context)(context, False)
         now = time.time()
         try:
             renderer.render_and_save()
@@ -76,13 +95,14 @@ class RenderAnimation(Operator):
         print("eeVR: end")
 
     def modal(self, context, event):
-        if event.type in {'ESC'}:
+        if event.type == 'ESC' or context.scene != self.scene:
             self.cancel(context)
             return {'CANCELLED'}
 
-        if event.type == 'TIMER':
+        if event.type == 'TIMER' and self.timer is not None:
             wm = context.window_manager
             wm.event_timer_remove(self.timer)
+            self.timer = None
 
             if context.scene.eeVR.cancel:
                 self.cancel(context)
@@ -108,17 +128,19 @@ class RenderAnimation(Operator):
         print("eeVR: execute")
 
         if has_invalid_condition(self, context):
-            return {'FINISHED'}
+            return {'CANCELLED'}
 
-        context.scene.eeVR.cancel = False
+        self.scene = context.scene
 
         # knowing it's animation, creates folder outside vrrender class, pass folder name to it
         start_time = datetime.now().strftime('%Y-%m-%d-%H-%M-%S')
         folder_name = f"{os.path.splitext(bpy.path.basename(bpy.data.filepath))[0]} {start_time}/"
         path = bpy.path.abspath(context.preferences.filepaths.render_output_directory)
-        os.makedirs(path+folder_name, exist_ok=True)
-        self.renderer = Renderer(context, True, folder_name)
+        if not use_spherical(context):
+            os.makedirs(path+folder_name, exist_ok=True)
+        self.renderer = renderer_type(context)(context, True, folder_name)
 
+        self.scene.eeVR.cancel = False
         self.frame_end = context.scene.frame_end
         frame_start = context.scene.frame_start
         context.scene.frame_set(frame_start)
@@ -132,8 +154,11 @@ class RenderAnimation(Operator):
         self.clean(context)
 
     def clean(self, context):
+        if self.timer is not None:
+            context.window_manager.event_timer_remove(self.timer)
+            self.timer = None
         self.renderer.clean_up(context)
-        context.scene.eeVR.cancel = True
+        self.scene.eeVR.cancel = True
 
 
 class Cancel(Operator):
@@ -179,6 +204,26 @@ class RenderPanel(Panel):
         else:
             col.prop(props, 'HFOV360')
         col.prop(props, 'VFOV')
+        if spherical.available(context.scene):
+            col.prop(props, 'use_spherical')
+        if use_spherical(context):
+            col.prop(props, 'isTopRightEye')
+            error = spherical.validation_error(context.scene)
+            if error:
+                col.label(text=error, icon='ERROR')
+            else:
+                col.label(text="Mesh projection • check near geometry", icon='INFO')
+        else:
+            self.draw_faces(context, col, props)
+        layout.separator()
+        col = layout.column()
+        col.operator(RenderImage.bl_idname, icon="RENDER_STILL", text="Render Image")
+        col.operator(RenderAnimation.bl_idname, icon="RENDER_ANIMATION", text="Render Animation")
+        if not props.cancel:
+            col.operator(Cancel.bl_idname, text="Cancel")
+            col.label(text=f"Rendering frame {context.scene.frame_current}")
+
+    def draw_faces(self, context, col, props):
         if props.get_hfov() <= radians(270):
             col.prop(props, 'frontFOV')
             max_fov = props.get_max_fov()
@@ -198,17 +243,17 @@ class RenderPanel(Panel):
         if context.scene.render.use_multiview and props.get_hfov() > radians(180):
             col.prop(props, 'appliesParallaxForSideAndBack')
             col.label(icon='ERROR', text="eeVR cannot support stereo over 180° fov correctly.")
-        layout.separator()
-        col = layout.column()
-        col.operator(RenderImage.bl_idname, icon="RENDER_STILL", text="Render Image")
-        col.operator(RenderAnimation.bl_idname, icon="RENDER_ANIMATION", text="Render Animation")
-        if not props.cancel:
-            col.operator(Cancel.bl_idname, text="Cancel")
-            col.label(text=f"Rendering frame {context.scene.frame_current}")
 
 
 # eeVR's properties
 class Properties(bpy.types.PropertyGroup):
+
+    use_spherical: bpy.props.BoolProperty(
+        name="Spherical stereo (experimental)",
+        description="Approximate omnidirectional stereo for tessellated geometry using "
+                    "the native EEVEE panorama, parallel eyes and top/bottom PNG output",
+        default=False,
+    )
 
     renderModeEnum: bpy.props.EnumProperty(
         items=[

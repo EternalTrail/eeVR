@@ -14,6 +14,45 @@ A eeVR panel will appear in the Properties' **Render tab**, FOV value adjustment
 
 ![Tool Panel](img/render-panel.jpg "Render Panel")
 
+### Spherical stereo (experimental, EEVEE in Blender 5.3+)
+
+For full-sphere scenes with editable, well-tessellated meshes, this mode
+approximates the changing left/right baseline as the viewer turns. It renders
+two native EEVEE panoramas. A temporary Geometry Nodes modifier projects
+each vertex for the selected eye using its azimuth, range and elevation.
+The camera stays at the center. The modifier is removed after both renders
+or on failure. This mode is off by default.
+
+1. Save a working copy. Set the camera to Panoramic, Equirectangular, with
+   full 360 by 180 coverage. Select parallel convergence and set the
+   interocular distance in scene units. Enable pole merge on the camera to
+   fade the baseline near the poles.
+2. Enable stereoscopy. Use an uncropped 2:1 per-eye resolution, square pixels
+   and RGB 8-bit PNG. Choose Top-Bottom without squeezing. For example,
+   2048 by 1024 per eye gives one 2048 by 2048 image.
+3. Choose Equirectangular and 360° in eeVR, then enable **Spherical stereo
+   (experimental)**. The left eye is on top unless **Top is RightEye** is
+   enabled. Use the eeVR render buttons. Face resolution and stitching
+   settings apply only to the cube path.
+
+This is a vertex approximation. Large faces, geometry very close to the eye
+circle, and dependencies between modified objects can give wrong parallax.
+Subdivide coarse surfaces first. World-space shading, reflections, shadows
+and procedural textures can change between eyes. This path inherits native
+EEVEE panorama limitations. Use Cycles spherical stereo as a reference.
+
+Use local mesh or curve objects. Avoid collection instances, particles,
+volumes, linked data and simulations. Geometry Nodes instances are realized
+before projection, which may increase memory use. Mute compositor File Output
+nodes to avoid writing the same path for both eyes. Disable sequencer output.
+The scene is temporarily modified while rendering. Render from a saved copy.
+
+Run the standalone marker test from a checkout with Blender 5.3 or later.
+
+```sh
+blender -b --factory-startup --disable-autoexec --python-exit-code 1 -P test_stereo.py
+```
+
 ### Stitch Margin
 
 An angle for seam blending.

@@ -384,6 +384,8 @@ class Renderer:
         shader_info.fragment_out(0, 'VEC4', "fragColor")
         shader_info.vertex_source(vertex_shader)
         shader_info.fragment_source(frag_shader)
+        if bpy.app.background and bpy.app.version >= (5, 3, 0):
+            gpu.init()
         self.shader = gpu.shader.create_from_info(shader_info)
 
         # Set the image name to the current time
@@ -397,7 +399,9 @@ class Renderer:
         self.IPD = self.camera.data.stereo.interocular_distance
 
         # Set camera variables for proper result
-        self.camera.data.type = 'PANO'
+        # EEVEE used to treat panoramic cameras as perspective. Since 5.3
+        # the temporary cube faces must explicitly use perspective.
+        self.camera.data.type = 'PERSP' if bpy.app.version >= (5, 3, 0) else 'PANO'
         self.camera.data.stereo.convergence_mode = 'PARALLEL'
         self.camera.data.stereo.pivot = 'CENTER'
         # transfer depth of field settings
